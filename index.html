@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FORtoefl</title>
-    <link rel="stylesheet" href="styles.css?v=fortoefl-6" />
+    <link rel="stylesheet" href="styles.css?v=fortoefl-7" />
   </head>
   <body>
     <main class="app-shell">
@@ -107,6 +107,10 @@
           </div>
         </header>
 
+        <div class="training-modes">
+          <button id="examStart" class="primary-button" type="button">托福实战模式</button>
+          <button id="reviewStart" class="secondary-button" type="button">错题专项复习 (<span id="reviewCount">0</span>)</button>
+        </div>
         <section id="emptyState" class="empty-state">
           <h3>上传词表后开始练习</h3>
           <p>每行一个英文单词，可用逗号、空格或制表符添加中文释义。缺少释义时自动查词。</p>
@@ -149,8 +153,16 @@
       </section>
     </main>
 
+    <dialog id="training" aria-labelledby="trainingTitle">
+      <header class="section-title">
+        <h2 id="trainingTitle"></h2>
+        <button id="exitTraining" class="ghost-button" type="button">返回练习</button>
+      </header>
+      <div id="trainingBody"></div>
+    </dialog>
     <script src="papaparse.min.js"></script>
     <script src="dictionary.js?v=1"></script>
-    <script src="app.js?v=fortoefl-7"></script>
+    <script src="app.js?v=fortoefl-8"></script>
+    <script src="training.js?v=1"></script>
   </body>
 </html>

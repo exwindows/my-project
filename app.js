@@ -158,7 +158,7 @@ nextButton.addEventListener("click", () => {
 resetButton.addEventListener("click", () => {
   if (state.words.length === 0) return;
 
-  state.stats = createEmptyStats();
+  state.stats = { ...createEmptyStats(), mistakes: state.stats.mistakes };
   state.currentIndex = 0;
   state.currentHint = createHintForWord(state.words[0].word, state.hintSetting);
   state.revealedWordId = null;
@@ -169,6 +169,7 @@ resetButton.addEventListener("click", () => {
 });
 
 clearButton.addEventListener("click", () => {
+  if (!confirm("清空当前词库、练习进度和全部错题？")) return;
   state = createFreshState([], state.hintSetting);
   retryMeanings.hidden = true;
   saveState();
@@ -240,7 +241,9 @@ function importWordsFromText(text, options = {}) {
     return;
   }
 
+  const mistakes = state.stats.mistakes;
   state = createFreshState(words, state.hintSetting);
+  state.stats.mistakes = mistakes;
   manualWordText.value = "";
   answerInput.value = "";
   feedbackMessage.textContent = "";
@@ -462,7 +465,7 @@ function getRevealCount(letterCount, hintSetting) {
 }
 
 function addMistake(word, answer) {
-  const existingIndex = state.stats.mistakes.findIndex((item) => item.word === word.word);
+  const existingIndex = state.stats.mistakes.findIndex((item) => normalizeAnswer(item.word) === normalizeAnswer(word.word));
   const mistake = {
     word: word.word,
     meaning: word.meaning,
@@ -477,7 +480,6 @@ function addMistake(word, answer) {
   }
 
   state.stats.mistakes.unshift(mistake);
-  state.stats.mistakes = state.stats.mistakes.slice(0, 20);
 }
 
 function render() {
@@ -513,6 +515,8 @@ function render() {
 
 function renderMistakes() {
   mistakeCount.textContent = String(state.stats.mistakes.length);
+  document.querySelector("#reviewCount").textContent = mistakeCount.textContent;
+  document.querySelector("#reviewStart").disabled = !state.stats.mistakes.length;
 
   if (state.stats.mistakes.length === 0) {
     mistakeList.innerHTML = '<p class="muted-text">暂无错题。</p>';
@@ -527,7 +531,7 @@ function renderMistakes() {
           <strong>${escapeHtml(mistake.word)}</strong>
           <span>${escapeHtml(meanings.get(mistake.word) ?? mistake.meaning)}</span>
         </div>
-        <small>${mistake.count} 次</small>
+        <small>错 ${mistake.count} 次 · 连对 ${mistake.reviewStreak || 0}/2</small>
       </article>
     `)
     .join("");
@@ -609,6 +613,7 @@ function loadState() {
 
     return {
       words: saved.words,
+      round: saved.round,
       currentIndex: Number.isInteger(saved.currentIndex) ? saved.currentIndex : 0,
       currentHint: saved.currentHint || "",
       hintSetting: normalizeHintSetting(saved.hintSetting),
