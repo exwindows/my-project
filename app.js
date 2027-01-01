@@ -2,6 +2,8 @@ const STORAGE_KEY = "fortoefl.state.v1";
 const DEFAULT_HINT_SETTING = { mode: "fixed", count: 3 };
 const MAX_HINT_LETTERS = 4;
 const MEANING_LOOKUP_BATCH_SIZE = 6;
+const NO_MEANING = "暂无释义";
+const LOOKING_UP = "正在查询释义...";
 const PRESET_WORD_LISTS = {
   "toefl-core-a": {
     name: "托福阅读填空核心词汇A",
@@ -59,6 +61,7 @@ const manualWordText = document.querySelector("#manualWordText");
 const importTextButton = document.querySelector("#importTextButton");
 const presetButtons = document.querySelectorAll("[data-preset-id]");
 const uploadMessage = document.querySelector("#uploadMessage");
+const retryMeanings = document.querySelector("#retryMeanings");
 const libraryCount = document.querySelector("#libraryCount");
 const resetButton = document.querySelector("#resetButton");
 const clearButton = document.querySelector("#clearButton");
@@ -88,24 +91,35 @@ if (state.words.length > 0 && state.currentIndex >= state.words.length) {
   state.currentIndex = 0;
 }
 
+restoreMeanings();
 render();
+fillMeanings();
 
 fileInput.addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
 
+  let text;
   try {
-    const text = await file.text();
-    await importWordsFromText(text);
+    text = decodeWordFile(await file.arrayBuffer());
   } catch {
-    showUploadMessage("文件读取失败，请换一个 CSV 或 TXT 文件。", "error");
+    showUploadMessage("无法读取词表，请将文件另存为 UTF-8 编码的 CSV 或 TXT。", "error");
+    return;
   } finally {
     fileInput.value = "";
   }
+  importWordsFromText(text);
 });
 
 importTextButton.addEventListener("click", () => {
   importWordsFromText(manualWordText.value);
+});
+
+retryMeanings.addEventListener("click", () => {
+  for (const entry of state.words) {
+    if (entry.meaning === NO_MEANING) entry.needsMeaningLookup = true;
+  }
+  fillMeanings();
 });
 
 presetButtons.forEach((button) => {
@@ -156,6 +170,7 @@ resetButton.addEventListener("click", () => {
 
 clearButton.addEventListener("click", () => {
   state = createFreshState([], state.hintSetting);
+  retryMeanings.hidden = true;
   saveState();
   render();
   showUploadMessage("词库已清空。", "success");
@@ -216,7 +231,7 @@ function submitAnswer() {
   answerInput.focus();
 }
 
-async function importWordsFromText(text, options = {}) {
+function importWordsFromText(text, options = {}) {
   const words = parseWordList(text);
 
   if (words.length === 0) {
@@ -230,30 +245,12 @@ async function importWordsFromText(text, options = {}) {
   answerInput.value = "";
   feedbackMessage.textContent = "";
   feedbackMessage.dataset.type = "";
+  const sourceLabel = options.sourceName ? `${options.sourceName}：` : "";
+  showUploadMessage(`${sourceLabel}已导入 ${words.length} 个单词。`, "success");
   saveState();
   render();
-  const lookupCount = words.filter((word) => word.needsMeaningLookup).length;
-  const sourceLabel = options.sourceName ? `${options.sourceName}：` : "";
-  showUploadMessage(
-    lookupCount > 0
-      ? `${sourceLabel}已导入 ${words.length} 个单词，正在自动补全 ${lookupCount} 个释义。`
-      : `${sourceLabel}已导入 ${words.length} 个单词。`,
-    "success"
-  );
+  fillMeanings(sourceLabel);
   answerInput.focus();
-
-  if (lookupCount > 0) {
-    importTextButton.disabled = true;
-    setPresetButtonsDisabled(true);
-    const filledCount = await enrichMissingMeanings(state.words, (completedCount) => {
-      showUploadMessage(`${sourceLabel}已导入 ${words.length} 个单词，正在补全释义 ${completedCount}/${lookupCount}。`, "success");
-    });
-    importTextButton.disabled = false;
-    setPresetButtonsDisabled(false);
-    saveState();
-    render();
-    showUploadMessage(`${sourceLabel}已导入 ${words.length} 个单词，自动补全 ${filledCount} 个释义。`, "success");
-  }
 }
 
 function moveToNextWord(options = {}) {
@@ -299,112 +296,139 @@ function revealCurrentAnswer() {
   answerInput.focus();
 }
 
-function parseWordList(text) {
-  const seen = new Set();
-
-  return text
-    .split(/\r?\n/)
-    .map((line) => parseWordLine(line))
-    .filter(Boolean)
-    .filter((entry) => {
-      const key = entry.word.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-}
-
-function parseWordLine(line) {
-  const trimmed = line.trim();
-  if (!trimmed) return null;
-
-  const cells = splitCsvLine(trimmed);
-  const word = cleanWord(cells[0]);
-  const meaning = cells.slice(1).join(",").trim();
-  if (!word || !/[a-z]/i.test(word)) return null;
-
-  return {
-    id: crypto.randomUUID(),
-    word,
-    meaning: meaning || "正在查询释义...",
-    needsMeaningLookup: !meaning,
-  };
-}
-
-async function enrichMissingMeanings(words, onProgress = () => {}) {
-  let filledCount = 0;
-  let completedCount = 0;
-  const pendingWords = words.filter((entry) => entry.needsMeaningLookup);
-
-  for (let index = 0; index < pendingWords.length; index += MEANING_LOOKUP_BATCH_SIZE) {
-    const batch = pendingWords.slice(index, index + MEANING_LOOKUP_BATCH_SIZE);
-
-    await Promise.all(batch.map(async (entry) => {
-      const meaning = await lookupChineseMeaning(entry.word);
-      entry.meaning = meaning || "暂无释义";
-      entry.needsMeaningLookup = false;
-      if (meaning) filledCount += 1;
-    }));
-
-    completedCount += batch.length;
-    saveState();
-    render();
-    onProgress(completedCount);
-  }
-
-  return filledCount;
-}
-
-function setPresetButtonsDisabled(disabled) {
-  presetButtons.forEach((button) => {
-    button.disabled = disabled;
-  });
-}
-
-async function lookupChineseMeaning(word) {
+function decodeWordFile(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   try {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en%7Czh-CN`;
-    const response = await fetch(url);
-    if (!response.ok) return "";
-
-    const data = await response.json();
-    return String(data.responseData?.translatedText ?? "").trim();
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return "";
+    // Older Chinese Windows and Excel exports often use GBK.
+    return new TextDecoder("gb18030", { fatal: true }).decode(bytes);
   }
 }
 
-function splitCsvLine(line) {
-  const cells = [];
-  let current = "";
-  let inQuotes = false;
+function parseWordList(text) {
+  const entries = new Map();
+  const { data, meta } = Papa.parse(text.trim(), {
+    delimitersToGuess: [",", "\t", "，", ";", "；", "|"],
+    skipEmptyLines: "greedy",
+  });
 
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    const next = line[index + 1];
-
-    if (char === '"' && next === '"') {
-      current += '"';
-      index += 1;
-    } else if (char === '"') {
-      inQuotes = !inQuotes;
-    } else if (char === "," && !inQuotes) {
-      cells.push(current.trim());
-      current = "";
-    } else {
-      current += char;
+  for (const row of data) {
+    const line = row.join(meta.delimiter).trim();
+    if (row === data[0] && /^(word|english(?: word)?|vocabulary)[,，:：;；|\s]+((chinese )?(meaning|translation|definition)|chinese|中文释义|中文|释义|翻译)$/i.test(line)) continue;
+    const fields = line.split(/[,，;；|\t]+/).map((s) => s.trim()).filter(Boolean);
+    const wordsOnly = fields.length > 1 && fields.every((s) => /^[a-z]+(?:[-'’][a-z]+)*$/i.test(s));
+    for (const item of wordsOnly ? fields : [line]) {
+      const pair = parseWordLine(item);
+      if (!pair) continue;
+      const key = pair.word.toLowerCase();
+      if (!entries.get(key)?.meaning) entries.set(key, pair);
     }
   }
 
-  cells.push(current.trim());
-  return cells;
+  return Array.from(entries.values(), ({ word, meaning }) => {
+    const gloss = meaning || localMeaning(word);
+    return {
+      id: crypto.randomUUID(),
+      word,
+      meaning: gloss || LOOKING_UP,
+      needsMeaningLookup: !gloss,
+    };
+  });
 }
 
-function cleanWord(value) {
-  return String(value ?? "")
-    .trim()
-    .replace(/^"|"$/g, "")
-    .replace(/\s+/g, " ");
+function parseWordLine(line) {
+  // Preserve English phrases and hyphens. A space before Chinese or a part of speech starts the gloss.
+  const text = line.trim().replace(/^\d+[.、,，)\s]+/, "");
+  const split = text.search(/[,，:：;；|\t(（【–—\p{Script=Han}]|-(?![a-z])|\s+(?=(?:n|v|vi|vt|a|adj|adv|prep|pron|conj)\.)/iu);
+  const word = (split < 0 ? text : text.slice(0, split)).trim().replace(/^"|"$/g, "").replace(/ +/g, " ");
+  if (!/^[a-z]+(?:[-'’ ][a-z]+)*$/i.test(word)) return null;
+
+  const rest = split < 0 ? "" : text.slice(split).trim();
+  const meaning = rest.replace(/^[,，:：;；|\s–—-]+/, "").replace(/^"(.*)"$/s, "$1").trim();
+  return { word, meaning };
+}
+
+function localMeaning(word) {
+  const key = word.toLowerCase();
+  return typeof ENGLISH_CHINESE !== "undefined" && Object.hasOwn(ENGLISH_CHINESE, key)
+    ? ENGLISH_CHINESE[key]
+    : "";
+}
+
+function restoreMeanings() {
+  for (const entry of state.words) {
+    // Older imports sometimes stored the Chinese column as part of the answer.
+    const pair = parseWordLine(entry.word);
+    if (!pair) continue;
+    if (pair.word !== entry.word) {
+      const oldWord = entry.word;
+      entry.word = pair.word;
+      if (entry === getCurrentWord()) state.currentHint = createHintForWord(entry.word, state.hintSetting);
+      for (const mistake of state.stats.mistakes) {
+        if (mistake.word === oldWord) mistake.word = entry.word;
+      }
+    }
+    if (pair.meaning) entry.meaning = pair.meaning;
+    if (!entry.meaning || [NO_MEANING, LOOKING_UP, "无释义"].includes(entry.meaning) ||
+        /\uFFFD|^MYMEMORY WARNING/i.test(entry.meaning) ||
+        entry.meaning.toLowerCase() === entry.word.toLowerCase()) {
+      entry.meaning = localMeaning(entry.word) || LOOKING_UP;
+    }
+    entry.needsMeaningLookup = entry.meaning === LOOKING_UP;
+  }
+}
+
+async function fillMeanings(sourceLabel = "") {
+  const words = state.words;
+  const pending = words.filter((entry) => entry.needsMeaningLookup);
+  retryMeanings.hidden = true;
+  if (!pending.length) return;
+
+  for (const entry of pending) entry.meaning = LOOKING_UP;
+  render();
+  let failed = 0;
+  for (let index = 0; index < pending.length; index += MEANING_LOOKUP_BATCH_SIZE) {
+    showUploadMessage(`${sourceLabel}正在补全释义 ${index}/${pending.length}。`, "success");
+    const batch = pending.slice(index, index + MEANING_LOOKUP_BATCH_SIZE);
+    await Promise.all(batch.map(async (entry) => {
+      const meaning = await lookupChineseMeaning(entry.word);
+      entry.meaning = meaning || NO_MEANING;
+      entry.needsMeaningLookup = false;
+      if (!meaning) failed += 1;
+      if (entry === getCurrentWord()) meaningText.textContent = entry.meaning;
+    }));
+    if (state.words !== words) return;
+    saveState();
+    render();
+  }
+
+  retryMeanings.hidden = !failed;
+  showUploadMessage(
+    failed ? `${failed} 个单词未查到中文释义，可重试。` : `${sourceLabel}${words.length} 个单词的释义已就绪。`,
+    failed ? "error" : "success"
+  );
+}
+
+async function lookupChineseMeaning(word) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en%7Czh-CN`;
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) return "";
+
+    const data = await response.json();
+    if (data.quotaFinished || Number(data.responseStatus ?? 200) !== 200) return "";
+    const meaning = String(data.responseData?.translatedText ?? "").trim();
+    return /\p{Script=Han}/u.test(meaning) ? meaning : "";
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function createHintForWord(word, hintSetting = DEFAULT_HINT_SETTING) {
@@ -495,12 +519,13 @@ function renderMistakes() {
     return;
   }
 
+  const meanings = new Map(state.words.map((entry) => [entry.word, entry.meaning]));
   mistakeList.innerHTML = state.stats.mistakes
     .map((mistake) => `
       <article class="mistake-item">
         <div>
           <strong>${escapeHtml(mistake.word)}</strong>
-          <span>${escapeHtml(mistake.meaning)}</span>
+          <span>${escapeHtml(meanings.get(mistake.word) ?? mistake.meaning)}</span>
         </div>
         <small>${mistake.count} 次</small>
       </article>

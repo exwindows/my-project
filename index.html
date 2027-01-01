@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FORtoefl</title>
-    <link rel="stylesheet" href="styles.css?v=fortoefl-5" />
+    <link rel="stylesheet" href="styles.css?v=fortoefl-6" />
   </head>
   <body>
     <main class="app-shell">
@@ -39,18 +39,19 @@
             <textarea
               id="manualWordText"
               rows="6"
-              placeholder="abundant,丰富的&#10;coherent,连贯的&#10;precise"
+              placeholder="abundant,丰富的&#10;coherent 连贯的&#10;precise"
             ></textarea>
             <button id="importTextButton" class="secondary-button" type="button">导入文本</button>
           </div>
 
           <div class="sample-card" aria-label="词表格式">
             <code>abundant,丰富的</code>
-            <code>coherent,连贯的</code>
+            <code>coherent 连贯的</code>
             <code>precise</code>
           </div>
 
           <p id="uploadMessage" class="status-message" role="status" aria-live="polite"></p>
+          <button id="retryMeanings" class="secondary-button" type="button" hidden>重试未查到的释义</button>
         </section>
 
         <section class="stats-card" aria-labelledby="statsTitle">
@@ -108,13 +109,13 @@
 
         <section id="emptyState" class="empty-state">
           <h3>上传词表后开始练习</h3>
-          <p>支持每行一个英文单词，或使用逗号添加中文释义。</p>
+          <p>每行一个英文单词，可用逗号、空格或制表符添加中文释义。缺少释义时自动查词。</p>
         </section>
 
         <section id="quizState" class="quiz-state" hidden>
           <div class="meaning-box">
             <span>释义</span>
-            <strong id="meaningText">-</strong>
+            <strong id="meaningText" aria-live="polite">-</strong>
           </div>
 
           <div class="hint-box" aria-label="字母提示">
@@ -148,6 +149,8 @@
       </section>
     </main>
 
-    <script src="app.js?v=fortoefl-6"></script>
+    <script src="papaparse.min.js"></script>
+    <script src="dictionary.js?v=1"></script>
+    <script src="app.js?v=fortoefl-7"></script>
   </body>
 </html>
