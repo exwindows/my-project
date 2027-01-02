@@ -4,7 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FORtoefl</title>
-    <link rel="stylesheet" href="styles.css?v=fortoefl-7" />
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="icon" href="icon-192.png">
+    <meta name="theme-color" content="#176b87">
+    <link rel="stylesheet" href="styles.css?v=9" />
   </head>
   <body>
     <main class="app-shell">
@@ -12,7 +16,7 @@
         <div class="brand-block">
           <p class="eyebrow">TOEFL Vocabulary</p>
           <h1 id="appTitle">FORtoefl</h1>
-          <p class="brand-copy">上传词表，凭随机字母提示拼出完整单词。</p>
+          <button id="theme" class="secondary-button">深色模式</button>
           <div class="training-modes">
             <button id="examStart" class="primary-button" type="button">托福实战模式</button>
             <button id="reviewStart" class="secondary-button" type="button">错题专项复习 (<span id="reviewCount">0</span>)</button>
@@ -24,6 +28,11 @@
             <h2 id="uploadTitle">词库</h2>
             <span id="libraryCount">0 words</span>
           </div>
+          <select id="importMode" aria-label="导入方式">
+            <option value="new">新建词库</option>
+            <option value="append">追加到当前词库</option>
+          </select>
+          <input id="deckName" aria-label="新词库名称" placeholder="词库名称（可选）" maxlength="60">
 
           <label class="file-drop" for="wordFile">
             <input id="wordFile" type="file" accept=".csv,.txt,text/csv,text/plain" />
@@ -34,8 +43,10 @@
           <div class="preset-library">
             <span>预设词表</span>
             <button class="preset-button" type="button" data-preset-id="toefl-core-a">
-              托福阅读填空核心词汇A
+              A · 托福阅读填空核心词汇
             </button>
+            <button class="preset-button" data-preset-id="b">B · 学术进阶</button>
+            <button class="preset-button" data-preset-id="c">C · 高阶阅读</button>
           </div>
 
           <div class="manual-import">
@@ -94,7 +105,14 @@
             </div>
           </div>
 
-          <button id="clearButton" class="danger-button" type="button">清空词库</button>
+          <button id="clearButton" class="danger-button" type="button">删除当前词库</button>
+          <div class="section-title"><h2>记录与同步</h2></div>
+          <button id="exportErrors" class="secondary-button">导出错题本 CSV</button>
+          <button id="exportHistory" class="secondary-button">导出学习记录 CSV</button>
+          <button id="backup" class="secondary-button">导出同步文件</button>
+          <button id="restore" class="secondary-button">合并其他设备的记录</button>
+          <input type="file" id="syncFile" accept=".json" hidden>
+          <button id="install" class="primary-button">添加到主屏幕</button>
         </section>
       </aside>
 
@@ -110,6 +128,17 @@
             <span id="totalNumber">0</span>
           </div>
         </header>
+        <div class="deck-row">
+          <select id="decks" aria-label="切换词库"></select>
+          <button id="focusMode" class="secondary-button">全屏专注</button>
+        </div>
+        <progress id="progress" aria-label="本轮进度" max="1" value="0"></progress>
+        <p id="storageWarning" role="alert" hidden>本地存储已满或不可用，请导出同步文件以免丢失进度。</p>
+        <section id="summary" hidden>
+          <h2>本轮完成</h2>
+          <p id="result"></p>
+          <button id="again" class="primary-button">再练一轮</button>
+        </section>
 
         <section id="emptyState" class="empty-state">
           <h3>上传词表后开始练习</h3>
@@ -118,7 +147,7 @@
 
         <section id="quizState" class="quiz-state" hidden>
           <div class="meaning-box">
-            <span>释义</span>
+            <div class="section-title"><span>释义</span><button class="ghost-button" id="editGloss">修改释义</button></div>
             <strong id="meaningText" aria-live="polite">-</strong>
           </div>
 
@@ -162,7 +191,8 @@
     </dialog>
     <script src="papaparse.min.js"></script>
     <script src="dictionary.js?v=1"></script>
-    <script src="app.js?v=fortoefl-8"></script>
-    <script src="training.js?v=1"></script>
+    <script src="library.js?v=1"></script>
+    <script src="app.js?v=9"></script>
+    <script src="training.js?v=2"></script>
   </body>
 </html>

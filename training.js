@@ -172,6 +172,7 @@ function gradeReview(revealed) {
   const entry = mistakes.find(item => item.word === q.word);
   q.meaning = body.querySelector('.context-line').textContent;
   q.correct = !revealed && normalizeAnswer(q.answer) === normalizeAnswer(q.word);
+  recordAttempt(q.word, revealed ? "不会" : q.answer, q.correct, "错题复习");
   if (q.correct) {
     entry.reviewStreak = (entry.reviewStreak || 0) + 1;
     if (entry.reviewStreak >= 2) {
@@ -210,6 +211,7 @@ function finishExam(expired) {
   let correct = 0;
   for (const q of questions) {
     q.correct = normalizeAnswer(q.answer) === q.word;
+    recordAttempt(q.word, q.answer || "未答", q.correct, "托福实战");
     if (q.correct) correct++;
     else addMistake(q, q.answer || "未答");
   }

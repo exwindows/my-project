@@ -86,6 +86,7 @@ const mistakeCount = document.querySelector("#mistakeCount");
 const mistakeList = document.querySelector("#mistakeList");
 
 let state = loadState();
+initLibrary();
 
 if (state.words.length > 0 && state.currentIndex >= state.words.length) {
   state.currentIndex = 0;
@@ -108,7 +109,7 @@ fileInput.addEventListener("change", async (event) => {
   } finally {
     fileInput.value = "";
   }
-  importWordsFromText(text);
+  importWordsFromText(text, { filename: file.name });
 });
 
 importTextButton.addEventListener("click", () => {
@@ -126,9 +127,12 @@ presetButtons.forEach((button) => {
   button.addEventListener("click", () => {
     const preset = PRESET_WORD_LISTS[button.dataset.presetId];
     if (!preset) return;
+    const existing = allDecks().find(d => d.preset === button.dataset.presetId);
+    if (existing) return switchDeck(existing);
 
     importWordsFromText(preset.words.join("\n"), {
       sourceName: preset.name,
+      preset: button.dataset.presetId,
       emptyFocusTarget: button,
     });
   });
@@ -159,6 +163,9 @@ resetButton.addEventListener("click", () => {
   if (state.words.length === 0) return;
 
   state.stats = { ...createEmptyStats(), mistakes: state.stats.mistakes };
+  state.done = false;
+  state.results = [];
+  answerInput.value = "";
   state.currentIndex = 0;
   state.currentHint = createHintForWord(state.words[0].word, state.hintSetting);
   state.revealedWordId = null;
@@ -169,12 +176,9 @@ resetButton.addEventListener("click", () => {
 });
 
 clearButton.addEventListener("click", () => {
-  if (!confirm("清空当前词库、练习进度和全部错题？")) return;
-  state = createFreshState([], state.hintSetting);
-  retryMeanings.hidden = true;
-  saveState();
-  render();
-  showUploadMessage("词库已清空。", "success");
+  if (!confirm("删除当前词库？错题和历史记录将保留。")) return;
+  switchDeck(state.others[0] || createFreshState([]), true);
+  showUploadMessage("当前词库已删除。", "success");
 });
 
 hintButtons.forEach((button) => {
@@ -212,6 +216,7 @@ function submitAnswer() {
   }
 
   state.stats.attempted += 1;
+  recordAttempt(currentWord.word, answer, answer === expected);
 
   if (answer === expected) {
     state.stats.correct += 1;
@@ -241,25 +246,49 @@ function importWordsFromText(text, options = {}) {
     return;
   }
 
-  const mistakes = state.stats.mistakes;
-  state = createFreshState(words, state.hintSetting);
-  state.stats.mistakes = mistakes;
+  if (!options.preset && byId("importMode").value === "append" && state.words.length) {
+    const known = new Set(state.words.map(entry => normalizeAnswer(entry.word)));
+    const added = words.filter(entry => !known.has(normalizeAnswer(entry.word)));
+    if (!added.length) return showUploadMessage("这些单词已在当前词库中。", "neutral");
+    const start = state.words.length;
+    state.words = state.words.concat(added);
+    if (state.done) {
+      state.currentIndex = start;
+      state.done = false;
+      state.currentHint = createHintForWord(state.words[start].word, state.hintSetting);
+      state.revealedWordId = null;
+    }
+    showUploadMessage(`已追加 ${added.length} 个新词。`, "success");
+  } else {
+    const deck = createFreshState(words, state.hintSetting);
+    deck.name = uniqueName(options.sourceName || byId("deckName").value.trim() || options.filename || "自定义词库");
+    deck.preset = options.preset;
+    activateDeck(deck);
+    byId("deckName").value = "";
+    showUploadMessage(`已导入 ${words.length} 个单词。`, "success");
+  }
   manualWordText.value = "";
   answerInput.value = "";
   feedbackMessage.textContent = "";
   feedbackMessage.dataset.type = "";
   const sourceLabel = options.sourceName ? `${options.sourceName}：` : "";
-  showUploadMessage(`${sourceLabel}已导入 ${words.length} 个单词。`, "success");
   saveState();
   render();
   fillMeanings(sourceLabel);
-  answerInput.focus();
+  answerInput.focus({ preventScroll: true });
+  byId("practiceTitle").scrollIntoView({ block: "start" });
 }
 
 function moveToNextWord(options = {}) {
   if (state.words.length === 0) return;
 
-  state.currentIndex = (state.currentIndex + 1) % state.words.length;
+  answerInput.value = "";
+  if (state.currentIndex === state.words.length - 1) {
+    state.done = true;
+    saveState();
+    return;
+  }
+  state.currentIndex++;
   state.currentHint = createHintForWord(state.words[state.currentIndex].word, state.hintSetting);
   state.revealedWordId = null;
   if (!options.keepFeedback) {
@@ -287,6 +316,7 @@ function revealCurrentAnswer() {
 
   if (state.revealedWordId !== currentWord.id) {
     state.stats.attempted += 1;
+    recordAttempt(currentWord.word, "不会", false);
     state.stats.streak = 0;
     addMistake(currentWord, "不会");
     state.revealedWordId = currentWord.id;
@@ -398,6 +428,7 @@ async function fillMeanings(sourceLabel = "") {
     const batch = pending.slice(index, index + MEANING_LOOKUP_BATCH_SIZE);
     await Promise.all(batch.map(async (entry) => {
       const meaning = await lookupChineseMeaning(entry.word);
+      if (state.words !== words || !entry.needsMeaningLookup) return;
       entry.meaning = meaning || NO_MEANING;
       entry.needsMeaningLookup = false;
       if (!meaning) failed += 1;
@@ -441,7 +472,7 @@ function createHintForWord(word, hintSetting = DEFAULT_HINT_SETTING) {
     .filter(({ char }) => /[a-z]/i.test(char))
     .map(({ index }) => index);
 
-  const revealCount = getRevealCount(letterIndexes.length, hintSetting);
+  const revealCount = Math.min(Math.max(0, letterIndexes.length - 1), getRevealCount(letterIndexes.length, hintSetting));
   const revealIndexes = new Set(letterIndexes.slice(0, revealCount));
 
   return letters
@@ -497,10 +528,11 @@ function render() {
   currentNumber.textContent = hasWords ? String(state.currentIndex + 1) : "0";
   totalNumber.textContent = String(state.words.length);
   emptyState.hidden = hasWords;
-  quizState.hidden = !hasWords;
+  quizState.hidden = !hasWords || state.done;
+  renderDeck();
   resetButton.disabled = !hasWords;
   clearButton.disabled = !hasWords;
-  previousButton.disabled = !hasWords;
+  previousButton.disabled = !state.currentIndex;
   revealButton.disabled = !hasWords;
   nextButton.disabled = !hasWords;
   renderHintButtons();
@@ -612,6 +644,7 @@ function loadState() {
     if (!saved || !Array.isArray(saved.words)) return createFreshState([]);
 
     return {
+      ...saved,
       words: saved.words,
       round: saved.round,
       currentIndex: Number.isInteger(saved.currentIndex) ? saved.currentIndex : 0,
@@ -630,7 +663,12 @@ function loadState() {
 }
 
 function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    byId("storageWarning").hidden = true;
+  } catch {
+    byId("storageWarning").hidden = false;
+  }
 }
 
 function escapeHtml(value) {
